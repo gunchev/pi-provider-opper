@@ -9,8 +9,9 @@ A [pi](https://github.com/earendil-works/pi) extension that registers
 ## Why
 
 Opper exposes 1272 LLM routes over 577 distinct models behind one
-OpenAI-compatible endpoint (859 standard routes; batch and background routes
-are always filtered, other tiers are opt-in), and its
+OpenAI-compatible endpoint (859 standard routes, 853 by default after
+unpriced models are excluded; batch and background routes are always filtered,
+other tiers are opt-in), and its
 catalog changes often. Listing models statically in
 `~/.pi/agent/models.json` drifts the moment a route is added or retired. This
 extension registers the provider with a `refreshModels` callback instead, so pi
@@ -30,7 +31,10 @@ thinking metadata. They share the provider id `opper`: install only one.
    config or cache file.
 2. Install the extension (`pi install npm:pi-provider-opper`, or `pi -e
    ./src/extension.ts` while developing).
-3. Start pi and run `/opper-refresh` once. A cold cache plus
+3. If `models.json` has static Opper entries, migrate them first (R21 in
+   [docs/PRD.md](docs/PRD.md)): extension-owned `models` entries are discarded
+   when the extension loads, so only `modelOverrides` survive.
+4. Start pi and run `/opper-refresh` once. A cold cache plus
    `pi --list-models` shows no Opper models by design: `--list-models` is
    cache-only, and `pi update --models` never loads extensions.
 
@@ -41,6 +45,7 @@ docs/PRD.md                                      product requirements
 docs/REVIEW-2026-12-11-deepseek-v4.1-flash.md     first review
 src/extension.ts                                 entry point (stub)
 tests/                                           test files
+tools/                                           fixture generator (pending)
 Makefile                                         development entry points (make help)
 ```
 

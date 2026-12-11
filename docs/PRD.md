@@ -54,8 +54,9 @@ source.
   `baseUrl: https://api.opper.ai/v3/compat` and `api: openai-completions`.
 - **R2.** Registration form: the legacy `pi.registerProvider("opper",
   {...})` form, with a **fixed** `apiKey: "!cat $HOME/.pi/agent/bin/opper.key"`
-  (a constant, never assembled from user input; the file must be 0600, warned
-  once otherwise). No environment-first switch: the factory *could* compute a
+  (a constant, never assembled from user input). The extension hardcodes the
+  same path and stats its mode once per process, only to warn if it is not
+  0600; the fetch never reads the file (R4). No environment-first switch: the factory *could* compute a
   string per run, but that adds a second config surface and shell
   interpolation for no gain, and `$ENV` would hide the provider whenever the
   variable is unset. A configurable key path is future work and would require the native
@@ -68,11 +69,16 @@ source.
 
 - **R4.** Implement `refreshModels({ allowNetwork, force, credential, stored,
   publish, signal })`: fetch `GET https://api.opper.ai/v3/models?type=llm&limit=2000`
-  with `Authorization: Bearer <key>` and pass `signal` to every fetch. The
+  with `Authorization: Bearer ${key}` where `key` is `context.credential.key`
+  after narrowing `type === "api_key"` (pi resolves the
+  `!cat` command before phase 2; the extension never reads the key file for
+  the fetch, and pi skips phase 2 entirely if the key cannot be resolved) and
+  pass `signal` to every fetch. The
   response fields are `models/total/offset/limit/has_more`; with `limit=2000`
   it never paginates, but follow `has_more` if it does. Every pi caller aborts
   a catalog refresh at 15 s (interactive startup background refresh,
-  `/models`, RPC background refresh, `pi update --models`, auth login). Use a
+  `/models`, RPC background refresh, auth login); `pi update --models` only
+  refreshes built-in providers and never loads extensions. Use a
   15 s deadline for the catalog GETs, fetched in parallel under one 15 s
   caller budget. RPC starts that refresh before extensions are bound, so the
   callback may run before bind and may have no ctx. An aborted refresh is
@@ -94,7 +100,10 @@ source.
   (4) and `economy` (1) are callable by id; they add 252 routes on top of 859
   standard (+29%), so they are excluded by default with a setting to include
   them. The non-default total is 413 = 252 + 157 batch + 4 background.
-- **R7.** Route identity is never deduplicated: the authoritative region field
+- **R7.** Terminology: `id` is the route (1272), `model` is Opper's model key
+  (302, used by R9's join and R20's overrides), `model_id` is the upstream
+  model identifier (577, not used for overrides or collapse). Route identity
+  is never deduplicated: the authoritative region field
   is `region`, prices differ by region (e.g. 5.0 vs 5.5 input), and
   `gcp/claude-opus-4-7-eu` coexists with `anthropic/claude-opus-4-7`.
 
@@ -106,7 +115,12 @@ source.
   `input_modalities ∩ {text, image}` (pi cannot express file/pdf/video/audio);
   a `context_window <= 0` is treated as missing and falls through to R9/R11.
 - **R9.** models.dev fills only fields Opper leaves empty. The join key is the
-  API `model` key (Opper's route-prefixed `id` never matches). It is always
+  API `model` key (Opper's route-prefixed `id` never matches). The endpoint is
+  `https://models.dev/api.json`, sent with `If-None-Match` when a validator is
+  stored: 200 replaces the contributions, 304 reuses them, and a 304 without
+  stored contributions retries without the header. models.dev failure never
+  fails an Opper refresh (optional source); invalid pricing rejects that route
+  only. It is always
   needed: 128 routes lack `max_output_tokens` every run, so the document is
   fetched every refresh but revalidated by ETag (304, 0 bytes) stored in the
   persisted entry (R17). Its realistic contribution is `maxTokens` for up to 43
@@ -117,7 +131,10 @@ source.
   (`input: ["text"]`, `contextWindow: 128000`, `maxTokens: 16384`,
   `reasoning: false`, zero cost) unless R12 excludes it for cost, and it is
   name-marked.
-- **R12.** Unknown-cost models are excluded by default; when a setting includes
+- **R12.** A price is known when input and output are finite and nonnegative
+  (zero is a valid free price); overrides apply before this decision, and a
+  nonpositive `max_output_tokens` counts as missing. Unknown-cost models are
+  excluded by default; when a setting includes
   them they are name-marked, so pi's footer can never silently report a paid
   call as free.
 
@@ -129,7 +146,8 @@ source.
   `params.reasoning.supported` (Opper's `none` maps to pi's `off`; a supported
   level maps to itself, an unsupported one to `null`). When `supported` is
   absent or empty (161 routes that still reason), leave `thinkingLevelMap`
-  unset: pi then offers `off..high` and sends the level name. The 15 routes
+  unset: pi then offers `off..high`, and `off` sends no `reasoning_effort`
+  (not the level name). The 15 routes
   that publish a list without the reasoning capability resolve by the same
   precedence (the list wins). Precedence: `params.reasoning.supported` when present,
   else `capabilities` containing `reasoning` (unset map), else
@@ -154,8 +172,11 @@ source.
   `cacheWrite`, `cache_creation_1h` is ignored (openai-completions never sets
   `cacheWrite1h`, so 1h writes would price at the 5m rate - an approximation
   anyway: 1h/input is 2x on only 95 of 160 routes;
-  `cache_creation_12h` and `audio_*` are ignored deliberately). `pricing.image_output` maps to `cost.imageOutput` where
-  present. `thresholds` maps to `cost.tiers[].inputTokensAbove`: the arrays are
+  `cache_creation_12h` and `audio_*` are ignored deliberately).
+  `pricing.image_output` is not mapped to `cost.imageOutput`:
+  openai-completions never reports image output tokens, so pi would charge
+  all output at the image rate; image-output accounting is unsupported
+  (regression test with mixed text/image pricing). `thresholds` maps to `cost.tiers[].inputTokensAbove`: the arrays are
   `thresholds.length + 1` long (verified on all 24 tiered routes), `input[0]`
   is the base rate and `input[i+1]` applies above `tiers[i]`; output and cache
   arrays map per tier the same way (pi applies the whole tier rate set); any
@@ -170,18 +191,24 @@ source.
 
 - **R16.** `refreshModels` runs in two phases per refresh; the extension must
   be correct in both:
-  - Phase 1 (`allowNetwork: false`): return `stored.models` unchanged. No
+  - Phase 1 (`allowNetwork: false`): return `[...(stored?.models ?? [])]` (a
+    mutable copy) unchanged. No
     network, no key-file read, no writes.
   - Phase 2 (`allowNetwork: true`): if `!force` and the stored snapshot is
     younger than the TTL (default 24 h), return it. Otherwise fetch, return
     the fetched list, and publish it: the return value is what replaces the
     live list, while publishing alone only updates the store. On failure or
-    abort return `stored.models`.
+    abort return `[...(stored?.models ?? [])]`.
 - **R17.** Persist with generation-checked `context.publish({ persist: {
   models, checkedAt, etag } })`, so the models.dev validator survives restarts
-  (an in-memory ETag is lost every run; `etag` is the documented store field for
-  it). Opper's catalog version header has no store field and no consumer, so it
-  is not persisted. On a failed network attempt (not an abort), publish
+  (an in-memory ETag is lost every run; `etag` is the documented store field
+  for it and holds the models.dev validator). The per-route models.dev
+  contributions live as one extra field on the single opper `ModelsStoreEntry`
+  (`modelsDevContributions`); the store is plain JSON and `withKnownModelTypes`
+  spreads the entry, so they round-trip and a 304 still has data to re-merge.
+  Opper's catalog version header has no store field and no consumer, so it
+  is not persisted; the Opper GET is always a full fetch (no ETag), bounded
+  only by R4's deadline. On a failed network attempt (not an abort), publish
   `{ ...(stored ?? { models: [] }), checkedAt }` so a broken endpoint is not
   retried on every session start.
 - **R18.** Cache contents never include the key or request headers; models.dev
@@ -191,7 +218,11 @@ source.
 
 - **R19.** `/opper-refresh` calls
   `ctx.modelRegistry.refresh({ providers: ["opper"], allowNetwork: true, force: true, signal })`
-  and reports the result. `pi update --models` cannot refresh this provider
+  and reports the result: the aborted flag and every provider error. Build one
+  shared signal: `AbortSignal.any([ctx.signal ?? new AbortController().signal,
+  AbortSignal.timeout(15_000)])`. Because R16 returns cached models on
+  failure, pi's `result.errors` misses fetch failures: record the last fetch
+  failure or abort in extension state and report it too. `pi update --models` cannot refresh this provider
   (it never loads extensions) and `--list-models` is cache-only; the PRD and
   README must say so.
 
@@ -218,26 +249,29 @@ source.
 
 ### Configuration
 
-- **R22.** Settings live under a top-level key in pi's `settings.json`,
+- **R22.** Settings live under the top-level key `piProviderOpper` in pi's
+  `settings.json`,
   read via `pi.getSettings()` (the schema allows unknown top-level keys), with
   defaults so zero configuration works: TTL, include/exclude id globs, tier
   routes (default false), unknown-cost handling, and per-model overrides.
-  Phase 1 never reads settings: extension action methods throw until pi binds
-  the runtime after the startup refresh, so phase 1 uses pinned defaults. The
-  network phase, commands and `session_start` may read them; in RPC the
-  network phase can start before extensions bind, so reads there are wrapped
-  in try/catch with pinned defaults or deferred to the first bound ctx.
+  Settings are applied at refresh time only: phase 1 returns the stored
+  snapshot unchanged (it already contains the previous filters and
+  overrides), and a settings change takes effect on the next stale or forced
+  refresh - run `/opper-refresh` after changing them. If phase 2 runs before
+  extensions bind (RPC), return the snapshot without publishing and schedule
+  a bound refresh from `session_start`.
 
 ### Quality
 
 - **R23.** Failure bookkeeping: capture the session context at `session_start`,
   then notify from the refresh-failure path via `ctx.ui.notify`, deduped per
-  process and failure class (the failure happens after `session_start`, so
-  emitting there could only announce a cold cache; in fullscreen TUI plain
-  stdout would be invisible or corrupt the display). Use `console.warn` when
-  there is no ctx (print mode; in RPC the console fallback is the normal case,
-  since the refresh starts before extensions bind). Per-request timeout:
+  process and failure class (in fullscreen TUI plain stdout would be
+  invisible or corrupt the display). A post-bind mid-session failure is
+  notified through the captured ctx; a pre-bind one (RPC) falls back to
+  `console.warn`. Per-request timeout:
   `AbortSignal.any([signal, AbortSignal.timeout(15_000)])` for catalog GETs.
+  Phase 1 records a missing or empty stored catalog; the "no Opper catalog yet"
+  notice is emitted at `session_start` through the same channel.
   No in-flight guard: pi already supersedes a provider refresh with an abort
   and a generation check, and an extension guard would make
   `/opper-refresh` (`force: true`) silently a no-op.
@@ -250,8 +284,10 @@ source.
   block is not a usable fixture (bare aliases with endpoint-dependent prices,
   no thinking levels). Cost is compared with a tolerance.
 - **R25.** One opt-in end-to-end Opper integration test (not a test of
-  extension logic): a tool call, an abort, and a context overflow, plus the
-  R14 compat assertions and the R15 tier check.
+  extension logic), run with a temporary HOME/agent directory and a temporary
+  0600 key file, cleaned up afterwards: a tool call, an abort, and a context overflow, plus the
+  R14 compat assertions and the R15 tier check. Harness: a subprocess running
+  `pi -e ./src/extension.ts` (lands with src).
 
 ## Precedence
 
@@ -286,12 +322,13 @@ last.
 
 1. Provider + discovery + merge + persistence + `/opper-refresh`.
 2. Reasoning/compat mapping and pricing tiers.
-3. Picker usability: collapse by default, route-qualified names, deterministic
-   sort.
+3. (Deferred, display-only) picker grouping: route-qualified names and a
+   deterministic sort. Any grouping is a picker layer that keeps every
+   physical route - the provider catalog is never collapsed (R7).
 
 ## Open questions
 
 - Collapse the picker to one route per model/region by default, or list every
-  fetched route (853 by default)? Plan: collapse by default with a setting to
-  expand.
+  fetched route (853 by default)? Any grouping is display-only and never
+  changes the provider catalog.
 - Keep only the latest snapshot or a short history? Start with the latest.
