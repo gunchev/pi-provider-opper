@@ -1,0 +1,40 @@
+{
+  "name": "pi-provider-opper",
+  "version": "0.0.1",
+  "description": "pi provider for Opper: dynamic model catalog with merged metadata",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "provider",
+    "opper"
+  ],
+  "author": "Doncho N. Gunchev <dgunchev@gmail.com>",
+  "license": "MIT",
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./src/extension.ts"
+    ]
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm test"
+  },
+  "files": [
+    "src",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  }
+}
