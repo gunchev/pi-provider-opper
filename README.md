@@ -8,7 +8,7 @@ A [pi](https://github.com/earendil-works/pi) extension that registers
 
 ## Why
 
-Opper exposes 1272 LLM routes over 577 distinct models behind one
+Opper exposes 1272 LLM routes over 577 upstream models behind one
 OpenAI-compatible endpoint (859 standard routes, 853 by default after
 unpriced models are excluded; batch and background routes are always filtered,
 other tiers are opt-in), and its
