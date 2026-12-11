@@ -93,15 +93,15 @@ source.
   (`flex | priority | ultrafast | economy | batch | background_2h |
   background_8h`), never from an id substring. Fetch the whole `type=llm`
   catalog once (R4) and filter client-side: a `?service_tier=default` fetch
-  would make the include setting unable to ever see a tier route. `batch`
+  would make `includeTierRoutes` unable to ever see a tier route. `batch`
   (157) is always excluded: Opper serves it only through `POST /v3/batches`
   and the compat endpoint answers 404 `model_not_found`. An absent
   `service_tier` field means the standard route. `background_*` (4) is always excluded
   too: it requires the Responses API, so it cannot work on an
   `openai-completions` provider. `flex` (118), `priority` (129), `ultrafast`
   (4) and `economy` (1) are callable by id; they add 252 routes on top of 859
-  standard (+29%), so they are excluded by default with a setting to include
-  them. The non-default total is 413 = 252 + 157 batch + 4 background.
+  standard (+29%), so they are excluded by default with `includeTierRoutes`
+  to include them. The non-default total is 413 = 252 + 157 batch + 4 background.
 - **R7.** Terminology: `id` is the route (1272), `model` is Opper's model key
   (302, used by R9's join and R20's overrides), `model_id` is the upstream
   model identifier (577, not used for overrides or collapse). Route identity
@@ -115,7 +115,8 @@ source.
   `max_output_tokens`, `input_modalities`, `capabilities`,
   `params.reasoning`, `pricing`, `region`. `input` is
   `input_modalities ∩ {text, image}` (pi cannot express file/pdf/video/audio);
-  a `context_window <= 0` is treated as missing and falls through to R9/R11.
+  a `context_window <= 0` or a nonpositive `max_output_tokens` is treated as
+  missing and falls through to R9/R11.
 - **R9.** models.dev fills only fields Opper leaves empty: `contextWindow` and
   `maxTokens`, never `cost`, `input`, `reasoning` or `name` (pricing stays
   Opper's or the override map's). The join key is the
@@ -135,9 +136,9 @@ source.
   `maxTokens: 16384`, `reasoning: false`, zero cost) unless R12 excludes it
   for cost, and its name carries the unknown-cost marker (R12).
 - **R12.** A price is known when input and output are finite and nonnegative
-  (zero is a valid free price); overrides apply before this decision, and a
-  nonpositive `max_output_tokens` counts as missing. Unknown-cost models are
-  excluded by default; when a setting includes them their `name` gets the
+  (zero is a valid free price); overrides apply before this decision.
+  Unknown-cost models are
+  excluded by default; when `includeUnknownCost` includes them their `name` gets the
   exact suffix `" [unknown cost]"`, so the picker (`/model`, `/scoped-models`)
   shows them as unpriced; pi's footer renders
   the model id and hides zero cost, and `--list-models` prints the id, so the
@@ -187,8 +188,10 @@ source.
   `thresholds.length + 1` long (verified on all 24 tiered routes), `input[0]`
   is the base rate and `input[i+1]` applies above `tiers[i]`; output and cache
   arrays map per tier the same way (pi applies the whole tier rate set); any
-  other length is invalid pricing and drops that route, as does any other
-  invalid price. Never use the sibling numeric `cost` field: it is a blended
+  other length is invalid pricing and drops that route. A missing, negative or
+  non-finite input or output price is not invalid pricing: it is R12's unknown
+  cost (excluded by default, includable). Never use the sibling numeric `cost`
+  field: it is a blended
   index, not $/Mtok. Surcharge fields (`input_surcharge_*`,
   `web_search_price_*`, `google_search_price_*`) are ignored - this undercounts
   long prompts on the 139 routes that carry surcharges. Verify with one
@@ -263,8 +266,8 @@ source.
   endpoints, whose prices differ, so a bare name is an alias, not a route).
   `pooled: true` marks 723 routes and is not an alias marker. Four of the 15
   route ids (the Gemmas and both Lagunas) have no pricing and would be dropped
-  by R12's default: keep them as unpriced (including unknown-cost models, a
-  setting) or drop them deliberately. Before
+  by R12's default: keep them as unpriced (`includeUnknownCost`) or drop them
+  deliberately. Before
   deleting the block, check `settings.defaultModel`/`enabledModels` for bare
   names. Opper's CLI `launch pi` leaves `models.json` unchanged, so the
   migration is a one-time manual edit that stays valid.
@@ -281,8 +284,10 @@ source.
   `OpperModelOverride` is `Pick<Model<"openai-completions">, "name" | "input" |
   "reasoning" | "thinkingLevelMap" | "contextWindow" | "maxTokens" | "cost" |
   "compat">`. Glob syntax: `*` matches any run of characters, `?` one
-  character, case-sensitive full match. Overrides match a route id first, then
-  the API `model` key. `Settings` does not declare extension keys, so read it
+  character, case-sensitive full match. `include`/`exclude` match the route
+  id: a route is kept when it matches `include` (if given) and no `exclude`,
+  applied after the type/tier filters and before the cost decision. Overrides
+  match a route id first, then the API `model` key. `Settings` does not declare extension keys, so read it
   as `(settings as { piProviderOpper?: OpperSettings }).piProviderOpper`.
   Example:
   ```json
@@ -316,7 +321,8 @@ source.
   and a generation check, and an extension guard would make
   `/opper-refresh` (`force: true`) silently a no-op.
 - **R24.** Tests cover pagination, merge precedence, filtering, TTL, `force`,
-  the cache-only phase (no fetch, no key read), failure updating `checkedAt`,
+  the cache-only phase (no fetch, no key read), failure updating `checkedAt`
+  (with a stored entry, R17),
   tier pricing and `thinkingLevelMap` derivation, with fixtures and no live
   network. The regression fixture is generated on demand in route-id space by
   `tools/make-fixture.ts` and is not committed (the catalog is ~2.4 MB); the
