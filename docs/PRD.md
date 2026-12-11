@@ -220,7 +220,9 @@ source.
   `ctx.modelRegistry.refresh({ providers: ["opper"], allowNetwork: true, force: true, signal })`
   and reports the result: the aborted flag and every provider error. Build one
   shared signal: `AbortSignal.any([ctx.signal ?? new AbortController().signal,
-  AbortSignal.timeout(15_000)])`. Because R16 returns cached models on
+  AbortSignal.timeout(15_000)])`. During a command there is usually no active
+  turn, so `ctx.signal` is typically undefined: the refresh is then bounded by
+  the 15 s timeout, not by Esc. Because R16 returns cached models on
   failure, pi's `result.errors` misses fetch failures: record the last fetch
   failure or abort in extension state and report it too. `pi update --models` cannot refresh this provider
   (it never loads extensions) and `--list-models` is cache-only; the PRD and
@@ -242,7 +244,8 @@ source.
   endpoints, whose prices differ, so a bare name is an alias, not a route).
   `pooled: true` marks 723 routes and is not an alias marker. Four of the 15
   route ids (the Gemmas and both Lagunas) have no pricing and would be dropped
-  by R12's default: keep them as unpriced or drop them deliberately. Before
+  by R12's default: keep them as unpriced (including unknown-cost models, a
+  setting) or drop them deliberately. Before
   deleting the block, check `settings.defaultModel`/`enabledModels` for bare
   names. Opper's CLI `launch pi` leaves `models.json` unchanged, so the
   migration is a one-time manual edit that stays valid.
@@ -257,9 +260,10 @@ source.
   Settings are applied at refresh time only: phase 1 returns the stored
   snapshot unchanged (it already contains the previous filters and
   overrides), and a settings change takes effect on the next stale or forced
-  refresh - run `/opper-refresh` after changing them. If phase 2 runs before
-  extensions bind (RPC), return the snapshot without publishing and schedule
-  a bound refresh from `session_start`.
+  refresh - run `/opper-refresh` after changing them. If phase 2 can run before
+  extensions bind (RPC starts its refresh early), this is defensive: return
+  the snapshot without publishing and schedule a bound refresh from
+  `session_start`.
 
 ### Quality
 
