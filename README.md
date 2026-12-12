@@ -10,8 +10,8 @@ A [pi](https://github.com/earendil-works/pi) extension that registers
 
 Opper exposes 1272 LLM routes over 577 upstream models behind one
 OpenAI-compatible endpoint (859 standard routes, 853 by default after
-unpriced models are excluded; batch and background routes are always filtered,
-other tiers are opt-in), and its
+unpriced models are excluded at the 2026-12-10 snapshot; batch and background
+routes are always filtered, other tiers are opt-in), and its
 catalog changes often. Listing models statically in
 `~/.pi/agent/models.json` drifts the moment a route is added or retired. This
 extension registers the provider with a `refreshModels` callback instead, so pi

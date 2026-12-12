@@ -13,8 +13,8 @@ leaves empty.
   with `refreshModels`, plus one command, `/opper-refresh`.
 - Opper already publishes `@opperai/pi-provider`. This repo exists because it
   persists the catalog for offline `-p`/`--list-models` use, keeps tier pricing
-  and thinking metadata, and merges the whole catalog (853 routes by default:
-  859 standard minus the 6 unpriced); do not
+  and thinking metadata, and merges the whole catalog (853 routes by default
+  at the 2026-12-10 snapshot: 859 standard minus the 6 unpriced); do not
   install both (same provider id).
 
 ## Problem
@@ -375,6 +375,7 @@ last.
 ## Open questions
 
 - Collapse the picker to one route per model/region by default, or list every
-  fetched route (853 by default)? Any grouping is display-only and never
+  fetched route (853 by default at the 2026-12-10 snapshot)? Any grouping is
+  display-only and never
   changes the provider catalog.
 - Keep only the latest snapshot or a short history? Start with the latest.
