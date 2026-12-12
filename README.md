@@ -8,15 +8,17 @@ implementation review is in `docs/REVIEW-*.md`.
 
 ## Why
 
-Opper exposes 1272 LLM routes over 577 upstream models behind one
-OpenAI-compatible endpoint (859 standard routes, 853 by default after unpriced
-models are excluded; batch and background routes are always filtered, other
-tiers are opt-in), and its catalog changes often. Listing models statically in
-`~/.pi/agent/models.json` drifts the moment a route is added or retired. This
-extension registers the provider with a `refreshModels` callback instead, so pi
-discovers the catalog from Opper's own API - which already publishes pricing,
-modalities, context and reasoning parameters - and only fills genuinely missing
-fields from models.dev.
+Opper exposes a catalog that changes often: a snapshot on 2026-12-11 held
+1278 LLM routes over 578 upstream models behind one OpenAI-compatible endpoint
+(861 standard routes, 855 by default after unpriced models are excluded; batch
+and background routes are always filtered, other tiers are opt-in). Listing
+models statically in `~/.pi/agent/models.json` drifts the moment a route is
+added or retired. This extension registers the provider with a `refreshModels`
+callback instead, so pi discovers the catalog from Opper's own API - which
+already publishes pricing, modalities, context and reasoning parameters - and
+only fills genuinely missing fields from models.dev (54 models there reach 469
+of the 1278 routes, and 43 of the 129 routes without `max_output_tokens` get
+their budget from it).
 
 Opper also publishes `@opperai/pi-provider`. This one differs by persisting the
 catalog for offline `-p`/`--list-models` use and keeping tier pricing and
@@ -83,6 +85,7 @@ src/api.ts                                       the Opper and models.dev catalo
 src/settings.ts                                  piProviderOpper parsing and override types
 tests/                                           unit, contract and opt-in live tests
 tools/make-fixture.ts                            regenerates the regression fixture
+tools/check-publish-deps.mjs                      refuses a local dependency at publish time
 Makefile                                         development entry points (make help)
 ```
 
@@ -93,6 +96,22 @@ bookkeeping come from [pi-provider-kit](https://github.com/gunchev/pi-provider-k
 It is a local `file:../pi-provider-kit` dependency until the library is
 published, so a sibling checkout is required when developing.
 
+## Publishing
+
+`pi-provider-kit` is a local `file:` dependency, so the publish order is fixed:
+
+1. Publish `pi-provider-kit` first, built to JavaScript plus `.d.ts`: plain Node
+   cannot type-strip a package that lives inside `node_modules`, so its
+   TypeScript exports are not installable by a published consumer.
+2. Replace `"pi-provider-kit": "file:../pi-provider-kit"` with a version range and
+   run `make check` again.
+3. Run `make publish`. The `guard-publish` prerequisite refuses any `file:`
+   dependency, because npm would publish that spec verbatim and every consumer
+   would fail to install this package.
+
+Until the kit is published and this extension is tested against it, this repo
+stays local.
+
 ## Development
 
 ```sh
@@ -102,7 +121,7 @@ make check      # typecheck + tests
 make help       # everything else
 ```
 
-The regression fixture is not committed (the catalog is ~2.4 MB). Generate it
+The regression fixture is not committed (the fixture is ~2.7 MB). Generate it
 with `node tools/make-fixture.ts` (needs the key or `OPPER_API_KEY`); the
 fixture test skips with a message while it is absent. The one opt-in live test
 spends real credits: `OPPER_E2E=1 npm test` drives `pi -e ./src/extension.ts`

@@ -9,8 +9,8 @@
 
 import type { AnyModel, ModelsStoreEntry, RefreshModelsContext } from "@earendil-works/pi-ai";
 import {
+  abortKind,
   apiKeyOf,
-  callerAborted,
   isStoredFresh,
   publishCatalog,
   publishFailedCheck,
@@ -24,6 +24,8 @@ import { FETCH_TIMEOUT_MS, type ModelsDevFetchResult, type OpperModelListItem, d
 import {
   buildModels,
   buildModelsDevContributions,
+  type BuildModelsOptions,
+  type BuildModelsResult,
   type ModelsDevContributions,
 } from "./catalog.ts";
 import type { ResolvedOpperSettings } from "./settings.ts";
@@ -32,7 +34,7 @@ import type { ResolvedOpperSettings } from "./settings.ts";
 export interface OpperStoreEntry extends ModelsStoreEntry {
   /** models.dev ETag; deliberately not `etag`, which is the provider's own catalog validator. */
   modelsDevEtag?: string;
-  /** Per-route models.dev contributions, keyed by Opper's route id. */
+  /** models.dev contributions, keyed by Opper's API `model` key (PRD R9). */
   modelsDevContributions?: ModelsDevContributions;
 }
 
@@ -59,6 +61,8 @@ export interface RefreshObserver {
   failed(failure: RefreshFailure): void;
   /** The catalog is known to be empty; the extension emits the "no catalog yet" notice. */
   catalogMissing(): void;
+  /** Routes the build rejected as malformed; one call per refresh that produced any. */
+  malformed(ids: readonly string[]): void;
 }
 
 export interface RefreshDeps {
@@ -73,11 +77,14 @@ export interface RefreshDeps {
   now(): number;
   /** Test seam for the shared 15 s caller budget; production always uses R4's limit. */
   deadlineMs?: number;
+  /** Test seam for the pure catalog build; production always uses `buildModels`. */
+  build?: (items: readonly OpperModelListItem[], options: BuildModelsOptions) => BuildModelsResult;
 }
 
 const SILENT_OBSERVER: RefreshObserver = {
   failed: () => undefined,
   catalogMissing: () => undefined,
+  malformed: () => undefined,
 };
 
 export async function runRefresh(
@@ -121,7 +128,7 @@ export async function runRefresh(
     if (failure.kind === "failed") observer.failed(failure);
   };
 
-  if (callerAborted(context.signal)) {
+  if (abortKind(context.signal) !== "none") {
     record({ kind: "aborted", message: "the refresh was aborted" });
     return models;
   }
@@ -149,7 +156,7 @@ export async function runRefresh(
   );
   const [catalog, modelsDevResult] = await Promise.all([catalogOutcome, modelsDevOutcome]);
 
-  if (callerAborted(context.signal)) {
+  if (abortKind(context.signal) !== "none") {
     record({ kind: "aborted", message: "the refresh was aborted" });
     return models;
   }
@@ -167,16 +174,19 @@ export async function runRefresh(
   let contributions = store?.modelsDevContributions;
   if (modelsDevResult.status === "ok") {
     etag = modelsDevResult.etag;
-    contributions = buildModelsDevContributions(catalog.items, modelsDevResult.doc);
+    contributions = buildModelsDevContributions(modelsDevResult.doc);
   }
   // "not-modified" and "failed" both keep the previous contributions and validator.
 
-  const { models: built } = buildModels(catalog.items, { settings, contributions });
+  const { models: built, rejected } = (deps.build ?? buildModels)(catalog.items, { settings, contributions });
+  // A route the build could not assemble would otherwise vanish silently from the picker.
+  const malformed = rejected.filter((route) => route.reason === "malformed").map((route) => route.id);
+  if (malformed.length > 0) observer.malformed(malformed);
   const extra: ModelsStoreExtra = {};
   if (etag !== undefined) extra.modelsDevEtag = etag;
   if (contributions !== undefined) extra.modelsDevContributions = contributions;
   const published = await publishCatalog(context, built, deps.now(), extra);
-  if (!published || callerAborted(context.signal)) {
+  if (!published || abortKind(context.signal) !== "none") {
     record({ kind: "aborted", message: "the refresh was superseded" });
     return models;
   }

@@ -41,7 +41,7 @@ help:
 	@echo "    graph:              refresh the trail graph (.trail/cache/) after big code changes"
 	@echo
 	@echo "    pack:               show what the npm tarball would ship (dry run)"
-	@echo "    publish:            check + pack, then publish to npm (TAG=$(TAG))"
+	@echo "    publish:            check + pack, then publish to npm (TAG=$(TAG); refuses a file: dependency)"
 	@echo "    release:            check, bump, commit and tag a release (required: V=X.Y.Z)"
 	@echo
 	@echo "    clean:              clean the build tree"
@@ -64,6 +64,7 @@ link:
 		{ echo "Error: pi $(PI_VER) is not installed in $(PI_HOME)/releases/"; exit 1; }
 	@[ -d "$(KIT_DIR)" ] || { echo "Error: $(KIT_DIR) is absent; pi-provider-kit is a sibling checkout."; exit 1; }
 	@[ -e "node_modules/pi-provider-kit" ] || { echo "Error: pi-provider-kit is missing; run 'make setup'."; exit 1; }
+	@[ -d "$(KIT_DIR)/dist" ] || { echo "Error: $(KIT_DIR)/dist is absent; run 'make -C $(KIT_DIR) build'."; exit 1; }
 	mkdir -p node_modules/@earendil-works
 	for pkg in $(PI_PKGS); do \
 		dest="node_modules/@earendil-works/$$pkg"; \
@@ -111,8 +112,17 @@ pack: check
 	npm pack --dry-run
 
 
+# Publish order: pi-provider-kit goes to npm first, built to JS + .d.ts (plain Node
+# cannot type-strip a package inside node_modules); only then do the consumers
+# replace `file:../pi-provider-kit` with a version range. tools/check-publish-deps.mjs
+# refuses a `file:` spec, which npm would publish verbatim.
+.PHONY: guard-publish
+guard-publish:
+	node tools/check-publish-deps.mjs
+
+
 .PHONY: publish
-publish: check pack
+publish: guard-publish check pack
 	@npm whoami >/dev/null 2>&1 || { echo "Error: not logged in to npm."; exit 1; }
 	npm publish --tag "$(TAG)"
 

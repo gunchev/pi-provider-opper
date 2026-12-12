@@ -59,8 +59,59 @@ function stringList(value: unknown): string[] | undefined {
   return value.filter((entry): entry is string => typeof entry === "string");
 }
 
-function positiveNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+/** Limits are integer token counts; a fractional or non-positive one could make the model invalid. */
+function positiveInteger(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function isRate(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/** Keeps only well-formed levels; a malformed map would otherwise reach the runtime model and drop the route. */
+function thinkingLevelMap(value: unknown): OpperThinkingLevelMap | undefined {
+  if (!isRecord(value)) return undefined;
+  const map: Record<string, string | null> = {};
+  for (const level of THINKING_LEVELS) {
+    const entry = value[level];
+    if (entry === null || typeof entry === "string") map[level] = entry;
+  }
+  return Object.keys(map).length > 0 ? (map as OpperThinkingLevelMap) : undefined;
+}
+
+type CostTier = NonNullable<OpperModelCost["tiers"]>[number];
+
+function isCostTier(value: unknown): value is CostTier {
+  return (
+    isRecord(value) &&
+    isRate(value.input) &&
+    isRate(value.output) &&
+    isRate(value.cacheRead) &&
+    isRate(value.cacheWrite) &&
+    positiveInteger(value.inputTokensAbove) !== undefined
+  );
+}
+
+/** Keeps only valid rates and tiers, so a typo corrects nothing instead of invalidating the model. */
+function costOverride(value: unknown): OpperModelCost | undefined {
+  if (!isRecord(value)) return undefined;
+  const cost: Record<string, unknown> = {};
+  for (const field of ["input", "output", "cacheRead", "cacheWrite", "imageOutput"] as const) {
+    if (isRate(value[field])) cost[field] = value[field];
+  }
+  // A partly valid tier ladder would misprice the surviving tiers; keep all of it or none.
+  if (Array.isArray(value.tiers) && value.tiers.every(isCostTier)) {
+    cost.tiers = value.tiers.map((tier) => ({
+      input: tier.input,
+      output: tier.output,
+      cacheRead: tier.cacheRead,
+      cacheWrite: tier.cacheWrite,
+      inputTokensAbove: tier.inputTokensAbove,
+    }));
+  }
+  return Object.keys(cost).length > 0 ? (cost as OpperModelCost) : undefined;
 }
 
 function overrideEntry(value: unknown): Partial<OpperModelOverride> | undefined {
@@ -68,17 +119,17 @@ function overrideEntry(value: unknown): Partial<OpperModelOverride> | undefined 
   const override: Partial<OpperModelOverride> = {};
   if (typeof value.name === "string" && value.name.trim()) override.name = value.name;
   const input = stringList(value.input)?.filter((entry) => entry === "text" || entry === "image");
-  if (input) override.input = input as ("text" | "image")[];
+  if (input && input.length > 0) override.input = input as ("text" | "image")[];
   if (typeof value.reasoning === "boolean") override.reasoning = value.reasoning;
-  if (isRecord(value.thinkingLevelMap)) {
-    override.thinkingLevelMap = { ...value.thinkingLevelMap } as OpperThinkingLevelMap;
-  }
-  const contextWindow = positiveNumber(value.contextWindow);
+  const levels = thinkingLevelMap(value.thinkingLevelMap);
+  if (levels) override.thinkingLevelMap = levels;
+  const contextWindow = positiveInteger(value.contextWindow);
   if (contextWindow !== undefined) override.contextWindow = contextWindow;
-  const maxTokens = positiveNumber(value.maxTokens);
+  const maxTokens = positiveInteger(value.maxTokens);
   if (maxTokens !== undefined) override.maxTokens = maxTokens;
   // Cost and compat are merged field by field at use time, so a partial object is useful.
-  if (isRecord(value.cost)) override.cost = { ...value.cost } as OpperModelCost;
+  const cost = costOverride(value.cost);
+  if (cost) override.cost = cost;
   if (isRecord(value.compat)) override.compat = { ...value.compat } as OpperCompat;
   return override;
 }

@@ -6,8 +6,12 @@
  * I/O, so the mapping is replayable against a fixture without a network.
  */
 
-import type { Api, Model } from "@earendil-works/pi-ai";
-import { completeModel, globMatch, matchesAnyGlob, type CompleteModelFields } from "pi-provider-kit";
+import {
+  clampMaxTokens,
+  completeModel,
+  matchesAnyGlob,
+  type CompleteModelFields,
+} from "pi-provider-kit";
 
 import type { OpperModelListItem, OpperPricing } from "./api.ts";
 import type {
@@ -41,7 +45,11 @@ export interface ModelsDevContribution {
   maxTokens?: number;
 }
 
-/** Keyed by Opper route id, so a 304 can be re-merged without consulting the models.dev document. */
+/**
+ * Keyed by Opper's API `model` key, not the route id: a 304 re-merges the stored
+ * document by model, and a route added since the last models.dev fetch still finds
+ * its model's fallback.
+ */
 export type ModelsDevContributions = Record<string, ModelsDevContribution>;
 
 export type RejectionReason =
@@ -89,7 +97,7 @@ function isRate(value: unknown): value is number {
 }
 
 function positiveNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
 function zeroCost(): OpperModelCost {
@@ -316,11 +324,14 @@ export function buildModel(
     positiveNumber(item.context_window) ??
     contribution?.contextWindow ??
     DEFAULT_CONTEXT_WINDOW;
-  const maxTokens =
+  // Pi divides by the context window; a route whose output budget exceeds it (4 live) must not be emitted raw.
+  const maxTokens = clampMaxTokens(
     positiveNumber(override?.maxTokens) ??
-    positiveNumber(item.max_output_tokens) ??
-    contribution?.maxTokens ??
-    DEFAULT_MAX_TOKENS;
+      positiveNumber(item.max_output_tokens) ??
+      contribution?.maxTokens ??
+      DEFAULT_MAX_TOKENS,
+    contextWindow,
+  );
 
   return {
     model: assembleModel({
@@ -347,7 +358,8 @@ export function buildModels(items: readonly OpperModelListItem[], options: Build
   const baseUrl = options.baseUrl ?? OPPER_COMPAT_BASE_URL;
   for (const item of items) {
     try {
-      const result = buildModel(item, options.settings, options.contributions?.[item.id], baseUrl);
+      const contribution = contributionFor(options.contributions, item);
+      const result = buildModel(item, options.settings, contribution, baseUrl);
       if ("model" in result) models.push(result.model);
       else rejected.push(result.rejected);
     } catch {
@@ -359,24 +371,28 @@ export function buildModels(items: readonly OpperModelListItem[], options: Build
 }
 
 /** The models.dev join key is the API's `model` field; a route id never matches (PRD R9). */
-export function buildModelsDevContributions(
-  items: readonly OpperModelListItem[],
-  document: unknown,
-): ModelsDevContributions {
+function contributionFor(
+  contributions: ModelsDevContributions | undefined,
+  item: OpperModelListItem,
+): ModelsDevContribution | undefined {
+  if (!contributions || typeof item.model !== "string" || !item.model) return undefined;
+  return contributions[item.model];
+}
+
+/** The models.dev join key is the API's `model` field; a route id never matches (PRD R9). */
+export function buildModelsDevContributions(document: unknown): ModelsDevContributions {
   const contributions: ModelsDevContributions = {};
   if (!isRecord(document)) return contributions;
   const opper = document.opper;
   if (!isRecord(opper) || !isRecord(opper.models)) return contributions;
-  const models = opper.models;
-  for (const item of items) {
-    if (typeof item.id !== "string" || !item.id) continue;
-    if (typeof item.model !== "string" || !item.model) continue;
-    const entry = models[item.model];
-    if (!isRecord(entry) || !isRecord(entry.limit)) continue;
+  // Every model models.dev knows, not only the routes in this catalog: after a
+  // 304 the catalog can gain a route whose model key was unseen before (R9).
+  for (const [modelKey, entry] of Object.entries(opper.models)) {
+    if (!modelKey || !isRecord(entry) || !isRecord(entry.limit)) continue;
     const contextWindow = positiveNumber(entry.limit.context);
     const maxTokens = positiveNumber(entry.limit.output);
     if (contextWindow === undefined && maxTokens === undefined) continue;
-    contributions[item.id] = {
+    contributions[modelKey] = {
       ...(contextWindow !== undefined ? { contextWindow } : {}),
       ...(maxTokens !== undefined ? { maxTokens } : {}),
     };

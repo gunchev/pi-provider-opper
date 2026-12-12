@@ -153,7 +153,7 @@ test("live Opper integration: tool call, abort, overflow, compat and tiers", { s
   const modelsDev = await fetchModelsDevCatalog(undefined, false, signal);
   assert.equal(modelsDev.status, "ok");
   const contributions =
-    modelsDev.status === "ok" ? buildModelsDevContributions(items, modelsDev.doc) : {};
+    modelsDev.status === "ok" ? buildModelsDevContributions(modelsDev.doc) : {};
   const { models } = buildModels(items, { settings: parseOpperSettings({}), contributions });
   writeFileSync(
     join(agentDir, "models-store.json"),
@@ -222,7 +222,7 @@ test("live Opper integration: tool call, abort, overflow, compat and tiers", { s
       assert.equal(result.timedOut, false, "pi did not exit after SIGINT");
       assert.notEqual(result.code, null, "pi was killed instead of settling");
       const aborted = parseEvents(result.stdout).some((event) => event.aborted === true);
-      assert.ok(aborted || result.code === 0 || result.signal === "SIGINT");
+      assert.ok(aborted || result.code === 0);
     });
 
     await t.test("a prompt beyond the context window is handled explicitly", async () => {
@@ -247,7 +247,7 @@ test("live Opper integration: tool call, abort, overflow, compat and tiers", { s
       }
     });
 
-    await t.test("a request above a pricing threshold is charged the tier rate", async () => {
+    await t.test("a request above a pricing threshold is priced with the tier rate by pi", async () => {
       const tiered = models
         .filter((candidate) => (candidate.cost.tiers?.length ?? 0) > 0)
         .sort(

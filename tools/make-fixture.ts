@@ -96,7 +96,7 @@ async function main(): Promise<void> {
   const modelsDev = await modelsDevResponse.json();
 
   const items = catalog.models;
-  const contributions = buildModelsDevContributions(items, modelsDev);
+  const contributions = buildModelsDevContributions(modelsDev);
   const expected = buildModels(items, { settings: parseOpperSettings({}), contributions });
   const expectedAll = buildModels(items, {
     settings: parseOpperSettings({ includeTierRoutes: true, includeUnknownCost: true }),

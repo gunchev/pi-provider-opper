@@ -72,3 +72,35 @@ test("overrides keep known fields and reject malformed entries", () => {
   });
   assert.deepEqual(overrides["bad/context"], {});
 });
+
+test("malformed override values are dropped instead of dropping the route", () => {
+  // A fractional limit or a string rate would reach the runtime model and make
+  // pi's model validator discard the whole route, so only valid values survive.
+  const { overrides } = parseOpperSettings({
+    overrides: {
+      "a/one": {
+        contextWindow: 1.5,
+        maxTokens: Number.MAX_SAFE_INTEGER + 1,
+        thinkingLevelMap: { off: 3, minimal: null, bogus: "x", high: "high" },
+        cost: { input: "cheap", output: 2, cacheRead: -1, bogus: 9 },
+      },
+      "a/two": {
+        contextWindow: 128_000,
+        maxTokens: 16_000,
+        cost: {
+          input: 1,
+          output: 2,
+          tiers: [{ input: 1, output: 2, cacheRead: 0, cacheWrite: 0, inputTokensAbove: 0 }],
+        },
+      },
+    },
+  });
+  assert.deepEqual(overrides["a/one"], {
+    thinkingLevelMap: { minimal: null, high: "high" },
+    cost: { output: 2 },
+  });
+  assert.equal(overrides["a/two"].contextWindow, 128_000);
+  assert.equal(overrides["a/two"].maxTokens, 16_000);
+  assert.equal(overrides["a/two"].cost?.tiers, undefined, "an invalid tier drops the tier list, not the rates");
+  assert.deepEqual(overrides["a/two"].cost, { input: 1, output: 2 });
+});

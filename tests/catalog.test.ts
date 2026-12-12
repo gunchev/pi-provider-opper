@@ -127,7 +127,7 @@ test("input is input_modalities intersected with pi's text and image", () => {
 
 test("models.dev fills only missing context and output limits", () => {
   const contributions: ModelsDevContributions = {
-    "route/model": { contextWindow: 999_000, maxTokens: 777 },
+    model: { contextWindow: 999_000, maxTokens: 777 },
   };
   const filled = build([route({ context_window: 0, max_output_tokens: null })], {}, contributions).models[0];
   assert.equal(filled.contextWindow, 999_000);
@@ -141,7 +141,7 @@ test("models.dev fills only missing context and output limits", () => {
   const other = build(
     [route({ context_window: 0, max_output_tokens: null })],
     {},
-    { "route/model": { contextWindow: 1000, maxTokens: 100 } },
+    { model: { contextWindow: 1000, maxTokens: 100 } },
   ).models[0];
   assert.deepEqual(other.input, ["text"]);
   assert.equal(other.reasoning, false);
@@ -413,22 +413,45 @@ test("routes are never deduplicated by model or model_id", () => {
   assert.deepEqual(models.map((model) => model.id), ["anthropic/claude-opus-4-7", "gcp/claude-opus-4-7-eu"]);
 });
 
-test("models.dev contributions join on the API model key, per route id", () => {
-  const items = [
-    route({ id: "anthropic/claude-opus-4-7", model: "claude-opus-4-7" }),
-    route({ id: "gcp/claude-opus-4-7-eu", model: "claude-opus-4-7" }),
-    route({ id: "other/unlisted", model: "not-in-models-dev" }),
-  ];
-  const contributions = buildModelsDevContributions(items, {
+test("models.dev contributions are stored by the API model key", () => {
+  const contributions = buildModelsDevContributions({
     opper: {
       models: {
         "claude-opus-4-7": { limit: { context: 200_000, output: 64_000 } },
+        // Stored too, but a route-shaped key is never a join key.
         "anthropic/claude-opus-4-7": { limit: { context: 1, output: 1 } },
+        "no-limits": { name: "No limits" },
       },
     },
   });
   assert.deepEqual(contributions, {
-    "anthropic/claude-opus-4-7": { contextWindow: 200_000, maxTokens: 64_000 },
-    "gcp/claude-opus-4-7-eu": { contextWindow: 200_000, maxTokens: 64_000 },
+    "claude-opus-4-7": { contextWindow: 200_000, maxTokens: 64_000 },
+    "anthropic/claude-opus-4-7": { contextWindow: 1, maxTokens: 1 },
   });
+});
+
+test("a route the last models.dev fetch never saw still joins its model's contribution", () => {
+  const { models } = build(
+    [route({ id: "new/route", model: "claude-opus-4-7", context_window: null, max_output_tokens: null })],
+    {},
+    { "claude-opus-4-7": { contextWindow: 200_000, maxTokens: 64_000 } },
+  );
+  assert.equal(models[0].contextWindow, 200_000);
+  assert.equal(models[0].maxTokens, 64_000);
+});
+
+test("maxTokens never exceeds the context window", () => {
+  const clamped = onlyModel([route({ context_window: 128_000, max_output_tokens: 1_048_576 })]);
+  assert.equal(clamped.contextWindow, 128_000);
+  assert.equal(clamped.maxTokens, 128_000);
+  const override = onlyModel([route({ context_window: 8_000, max_output_tokens: null })], {
+    overrides: { "route/model": { maxTokens: 16_000 } },
+  });
+  assert.equal(override.maxTokens, 8_000);
+  const contribution = build(
+    [route({ context_window: 8_000, max_output_tokens: null })],
+    {},
+    { model: { maxTokens: 16_000 } },
+  ).models[0];
+  assert.equal(contribution.maxTokens, 8_000);
 });

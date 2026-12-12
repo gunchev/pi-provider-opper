@@ -255,7 +255,7 @@ test("a successful refresh persists complete runtime models and the models.dev s
     assert.equal(persisted.persist.checkedAt, NOW);
     assert.equal(persisted.persist.modelsDevEtag, '"models-dev-v1"');
     assert.deepEqual(persisted.persist.modelsDevContributions, {
-      "anthropic/claude-opus-4-7": { contextWindow: 200_000, maxTokens: 64_000 },
+      "claude-opus-4-7": { contextWindow: 200_000, maxTokens: 64_000 },
     });
     const serialized = JSON.stringify(publications);
     assert.equal(serialized.includes("super-secret-key"), false);
@@ -367,7 +367,7 @@ test("models.dev failure does not fail the Opper refresh and keeps the validator
   try {
     const stored = storedEntry([], {
       modelsDevEtag: '"stored-etag"',
-      modelsDevContributions: { "a/one": { maxTokens: 42_000 } },
+      modelsDevContributions: { model: { maxTokens: 42_000 } },
     });
     const models = await refresh(
       refreshContext({
@@ -383,7 +383,7 @@ test("models.dev failure does not fail the Opper refresh and keeps the validator
     assert.equal((models[0] as OpperRuntimeModel).maxTokens, 42_000);
     const persisted = publications[0] as { persist: Record<string, unknown> };
     assert.equal(persisted.persist.modelsDevEtag, '"stored-etag"');
-    assert.deepEqual(persisted.persist.modelsDevContributions, { "a/one": { maxTokens: 42_000 } });
+    assert.deepEqual(persisted.persist.modelsDevContributions, { model: { maxTokens: 42_000 } });
   } finally {
     rmSync(key.dir, { recursive: true, force: true });
   }
@@ -469,6 +469,41 @@ test("a fetch failure is notified through the session context, deduped per failu
     const failures = log.messages.filter((entry) => entry.message.includes("Could not refresh"));
     assert.equal(failures.length, 1);
     assert.equal(failures[0].type, "warning");
+  } finally {
+    rmSync(key.dir, { recursive: true, force: true });
+  }
+});
+
+test("a route the build rejects is notified once instead of vanishing silently", async () => {
+  const key = tempKeyFile();
+  const malformed = Array.from({ length: 7 }, (_, index) => route({ id: `bad/${index}` }));
+  const { fetchImpl } = upstream([...malformed, route({ id: "good/one" })]);
+  const { refresh, captured } = setup({
+    deps: {
+      fetch: fetchImpl,
+      keyFilePath: key.path,
+      warn: () => undefined,
+      // Force the malformed rejections the notice reports.
+      build: (items) => ({
+        models: [],
+        rejected: items
+          .filter((item) => item.id.startsWith("bad/"))
+          .map((item) => ({ id: item.id, reason: "malformed" as const })),
+      }),
+    },
+  });
+  try {
+    const { ctx, log } = fakeContext();
+    await captured.handlers.get("session_start")?.({}, ctx as ExtensionContext);
+    for (const _attempt of [0, 1]) {
+      await refresh(refreshContext({ force: true, credential: { type: "api_key", key: "k" } }));
+    }
+    const notices = log.messages.filter((entry) => entry.message.includes("malformed Opper route"));
+    assert.equal(notices.length, 1, "a malformed rejection is reported once per process");
+    assert.match(notices[0].message, /Skipped 7 malformed Opper routes/u);
+    // Only the first five ids are shown, then the remainder count.
+    assert.match(notices[0].message, /bad\/0, bad\/1, bad\/2, bad\/3, bad\/4 and 2 more/u);
+    assert.equal(notices[0].type, "warning");
   } finally {
     rmSync(key.dir, { recursive: true, force: true });
   }

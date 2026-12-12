@@ -64,6 +64,8 @@ function makeContext(options: ContextOptions = {}): {
 interface DepsOptions {
   items?: ReturnType<typeof route>[];
   catalogError?: Error;
+  /** Held open so a superseded attempt can finish after its successor. */
+  catalogGate?: Promise<void>;
   modelsDev?:
     | ModelsDevFetchResult
     | ((etag: string | undefined, hasStoredContributions: boolean) => ModelsDevFetchResult);
@@ -71,6 +73,7 @@ interface DepsOptions {
   rawSettings?: Record<string, unknown>;
   preBind?: boolean;
   deadlineMs?: number;
+  build?: RefreshDeps["build"];
 }
 
 interface DepsCalls {
@@ -86,6 +89,7 @@ function makeDeps(options: DepsOptions = {}): { deps: RefreshDeps; calls: DepsCa
   const deps: RefreshDeps = {
     fetchOpperCatalog: async () => {
       calls.catalog++;
+      if (options.catalogGate) await options.catalogGate;
       if (options.catalogError) throw options.catalogError;
       return options.items ?? [route()];
     },
@@ -101,6 +105,7 @@ function makeDeps(options: DepsOptions = {}): { deps: RefreshDeps; calls: DepsCa
     },
     now: () => options.now ?? NOW,
     deadlineMs: options.deadlineMs,
+    build: options.build,
   };
   return { deps, calls };
 }
@@ -109,8 +114,10 @@ function makeObserver(): {
   observer: RefreshObserver;
   failures: RefreshFailure[];
   missing: () => number;
+  malformed: string[][];
 } {
   const failures: RefreshFailure[] = [];
+  const malformed: string[][] = [];
   let missing = 0;
   return {
     observer: {
@@ -120,9 +127,13 @@ function makeObserver(): {
       catalogMissing: () => {
         missing += 1;
       },
+      malformed: (ids) => {
+        malformed.push([...ids]);
+      },
     },
     failures,
     missing: () => missing,
+    malformed,
   };
 }
 
@@ -248,7 +259,7 @@ test("a successful refresh persists complete runtime models and the models.dev s
   assert.equal(persisted.models.length, 1);
   assert.equal(persisted.modelsDevEtag, '"models-dev-v1"');
   assert.deepEqual(persisted.modelsDevContributions, {
-    "anthropic/claude-opus-4-7": { contextWindow: 200_000, maxTokens: 64_000 },
+    "claude-opus-4-7": { contextWindow: 200_000, maxTokens: 64_000 },
   });
   const serialized = JSON.stringify(publications);
   assert.equal(serialized.includes("test-key"), false);
@@ -258,7 +269,7 @@ test("a successful refresh persists complete runtime models and the models.dev s
 test("models.dev failure does not fail the Opper refresh and keeps the validator", async () => {
   const stored = storedEntry({
     modelsDevEtag: '"stored-etag"',
-    modelsDevContributions: { "a/one": { maxTokens: 42_000 } },
+    modelsDevContributions: { model: { maxTokens: 42_000 } },
   });
   const { context, publications } = makeContext({ stored, force: true });
   const { deps } = makeDeps({
@@ -271,13 +282,13 @@ test("models.dev failure does not fail the Opper refresh and keeps the validator
   assert.equal(chatModel(models).maxTokens, 42_000);
   const persisted = publications[0].persist as OpperStoreEntry;
   assert.equal(persisted.modelsDevEtag, '"stored-etag"');
-  assert.deepEqual(persisted.modelsDevContributions, { "a/one": { maxTokens: 42_000 } });
+  assert.deepEqual(persisted.modelsDevContributions, { model: { maxTokens: 42_000 } });
 });
 
 test("a 304 reuses the stored contributions and a missing one retries without the validator", async () => {
   const stored = storedEntry({
     modelsDevEtag: '"stored-etag"',
-    modelsDevContributions: { "a/one": { maxTokens: 42_000 } },
+    modelsDevContributions: { model: { maxTokens: 42_000 } },
   });
   const { context, publications } = makeContext({ stored, force: true });
   const { deps, calls } = makeDeps({
@@ -370,6 +381,71 @@ test("phase 2 before extensions bind returns the snapshot without publishing", a
   assert.deepEqual(models, [fakeModel("route/cached")]);
   assert.equal(calls.catalog, 0);
   assert.deepEqual(publications, []);
+});
+
+test("a caller signal that already timed out records an abort and publishes nothing", async () => {
+  // pi's auth login and /opper-refresh pass a timeout signal as the caller signal; any
+  // abort of it - whatever the reason - means the caller stopped caring (PRD R4).
+  const callerTimeout = AbortSignal.timeout(0);
+  await new Promise((resolve) => callerTimeout.addEventListener("abort", resolve, { once: true }));
+  const { context, publications } = makeContext({
+    signal: callerTimeout,
+    stored: storedEntry(),
+    force: true,
+  });
+  const { deps, calls } = makeDeps();
+  const state = createRefreshState();
+  const { observer, failures } = makeObserver();
+
+  const models = await runRefresh(context, deps, state, observer);
+
+  assert.deepEqual(models, [fakeModel("route/cached")]);
+  assert.equal(calls.catalog, 0);
+  assert.deepEqual(publications, []);
+  assert.deepEqual(state.lastFailure, { kind: "aborted", message: "the refresh was aborted" });
+  assert.deepEqual(failures, [], "an abort is not a failure notification");
+});
+
+test("a route added since a models.dev 304 still joins the stored model-keyed contributions", async () => {
+  const stored = storedEntry({
+    models: [],
+    modelsDevEtag: '"models-dev"',
+    modelsDevContributions: { "claude-opus-4-7": { contextWindow: 200_000, maxTokens: 64_000 } },
+  });
+  const { context } = makeContext({ stored, force: true });
+  const { deps, calls } = makeDeps({
+    items: [route({ id: "new/route", model: "claude-opus-4-7", context_window: null, max_output_tokens: null })],
+    modelsDev: { status: "not-modified" },
+  });
+
+  const models = await runRefresh(context, deps, createRefreshState());
+
+  assert.deepEqual(calls.hasStoredContributions, [true]);
+  const built = chatModel(models, 0);
+  assert.equal(built.contextWindow, 200_000);
+  assert.equal(built.maxTokens, 64_000);
+});
+
+test("malformed build rejections are reported once, without failing the refresh", async () => {
+  const { context, publications } = makeContext({ stored: storedEntry(), force: true });
+  const { deps } = makeDeps({
+    build: () => ({
+      models: [fakeModel("route/ok")],
+      rejected: [
+        { id: "bad/one", reason: "malformed" },
+        { id: "bad/two", reason: "invalid-pricing" },
+      ],
+    }),
+  });
+  const state = createRefreshState();
+  const { observer, malformed, failures } = makeObserver();
+
+  const models = await runRefresh(context, deps, state, observer);
+
+  assert.deepEqual(models.map((model) => model.id), ["route/ok"]);
+  assert.deepEqual(malformed, [["bad/one"]], "only malformed rejections are surfaced");
+  assert.deepEqual(failures, []);
+  assert.equal(publications.length, 1);
 });
 
 test("a caller abort is recorded and never persists", async () => {
@@ -485,14 +561,21 @@ test("a deadline miss degrades: it records a failure and keeps the stored catalo
 });
 
 test("a superseded attempt does not overwrite its successor's state", async () => {
-  const { context } = makeContext({ stored: storedEntry() });
+  const { context } = makeContext({ stored: storedEntry(), force: true });
   const state = createRefreshState();
-  const { deps: slowDeps } = makeDeps({ catalogError: new Error("slow failure") });
+  let releaseSlow: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    releaseSlow = resolve;
+  });
+  const { deps: slowDeps } = makeDeps({ catalogError: new Error("slow failure"), catalogGate: gate });
   const { deps: fastDeps } = makeDeps({ items: [route({ id: "new/route" })] });
 
   const slow = runRefresh(context, slowDeps, state);
   const fast = runRefresh(context, fastDeps, state);
-  await Promise.all([slow, fast]);
+  await fast;
+  // The slow attempt completes only after its successor, so only the generation guard can save the state.
+  releaseSlow();
+  await slow;
 
   assert.equal(state.lastFailure, undefined, "the newer successful attempt wins");
 });

@@ -56,6 +56,8 @@ export interface OpperExtensionDeps {
   modelsDevUrl?: string;
   /** Test seam for the shared 15 s caller budget. */
   deadlineMs?: number;
+  /** Test seam for the pure catalog build; production always uses `buildModels`. */
+  build?: RefreshDeps["build"];
 }
 
 /**
@@ -99,6 +101,7 @@ export function registerOpperExtension(pi: ExtensionAPI, deps: OpperExtensionDep
     readSettings,
     now,
     deadlineMs: deps.deadlineMs,
+    build: deps.build,
   };
 
   const observer: RefreshObserver = {
@@ -107,6 +110,16 @@ export function registerOpperExtension(pi: ExtensionAPI, deps: OpperExtensionDep
     },
     catalogMissing: () => {
       notifyOnce("no-catalog", NO_CATALOG_MESSAGE);
+    },
+    malformed: (ids: readonly string[]) => {
+      // Deduped per process like every other notice: the first refresh that loses routes reports them.
+      const shown = ids.slice(0, 5).join(", ");
+      const rest = ids.length > 5 ? ` and ${ids.length - 5} more` : "";
+      notifyOnce(
+        "malformed-routes",
+        `Skipped ${ids.length} malformed Opper route${ids.length === 1 ? "" : "s"}: ${shown}${rest}. ` +
+          "Check the route in piProviderOpper overrides or in the Opper catalog.",
+      );
     },
   };
 
