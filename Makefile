@@ -9,7 +9,9 @@ PI_HOME ?= $(HOME)/.pi/agent/install
 PI_VER ?= $$(cat "$(PI_HOME)/current-version" 2>/dev/null)
 # The pi packages the extension imports. Add one here when the source imports it,
 # so a missing peerDependency fails at `make link` instead of at runtime.
-PI_PKGS := pi-coding-agent
+PI_PKGS := pi-coding-agent pi-ai
+# The shared library stays a local `file:` dependency until it is published.
+KIT_DIR := $(TOP)/../pi-provider-kit
 # 0.x is a pilot: publish under next. Pass TAG=latest for a stable release.
 TAG ?= next
 # The version a release target bumps to.
@@ -26,7 +28,7 @@ help:
 	@echo "▀▀▀▀▀▀"
 	@echo
 	@echo "Available targets:"
-	@echo "    setup:              npm install the dev dependencies"
+	@echo "    setup:              npm install the dev dependencies and the local pi-provider-kit"
 	@echo "    link:               point node_modules at the installed pi instead (optional: PI_VER=X.Y.Z);"
 	@echo "                        a later npm install prunes these links, so run link last"
 	@echo
@@ -60,6 +62,8 @@ link:
 	@[ -n "$(PI_VER)" ] || { echo "Error: no pi version in $(PI_HOME)/current-version; set PI_VER=X.Y.Z"; exit 1; }
 	@[ -d "$(PI_HOME)/releases/$(PI_VER)/node_modules/@earendil-works" ] || \
 		{ echo "Error: pi $(PI_VER) is not installed in $(PI_HOME)/releases/"; exit 1; }
+	@[ -d "$(KIT_DIR)" ] || { echo "Error: $(KIT_DIR) is absent; pi-provider-kit is a sibling checkout."; exit 1; }
+	@[ -e "node_modules/pi-provider-kit" ] || { echo "Error: pi-provider-kit is missing; run 'make setup'."; exit 1; }
 	mkdir -p node_modules/@earendil-works
 	for pkg in $(PI_PKGS); do \
 		dest="node_modules/@earendil-works/$$pkg"; \

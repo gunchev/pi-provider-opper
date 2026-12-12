@@ -30,7 +30,11 @@
   "engines": {
     "node": ">=22.19.0"
   },
+  "dependencies": {
+    "pi-provider-kit": "file:../pi-provider-kit"
+  },
   "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*"
   },
   "devDependencies": {
