@@ -32,7 +32,9 @@ thinking metadata. They share the provider id `opper`: install only one.
    config or cache file. The extension only stats the file to warn about a wrong
    mode or a missing key.
 2. Install the extension (`pi install npm:pi-provider-opper`, or `pi -e
-   ./src/extension.ts` while developing).
+   ./src/extension.ts` while developing). It loads automatically once
+   installed; `pi config` enables or disables it, and `/reload` applies a
+   change.
 3. If `models.json` has static Opper entries, migrate them first (R21 in
    [docs/PRD.md](docs/PRD.md)): extension-owned `models` entries are discarded
    when the extension loads, so only `modelOverrides` survive. Before deleting
@@ -41,7 +43,8 @@ thinking metadata. They share the provider id `opper`: install only one.
    `pi --list-models` shows no Opper models by design: `--list-models` is
    cache-only, and `pi update --models` never loads extensions. The cache lives
    in pi's models store and includes the models.dev validator and the
-   per-model contributions, so a warm start never touches the network.
+   per-model contributions, so a warm start never touches the network. Pick a
+   route with `/model` (listed as `opper/<route>`).
 
 ## Configuration
 
@@ -92,30 +95,20 @@ Makefile                                         development entry points (make 
 The generic provider-lifecycle code is not implemented here: glob matching,
 deadline/abort classification, one-shot JSON fetching with classified errors,
 credential narrowing, complete-model assembly and the stored-catalog
-bookkeeping come from [pi-provider-kit](https://github.com/gunchev/pi-provider-kit).
-It is a local `file:../pi-provider-kit` dependency until the library is
-published, so a sibling checkout is required when developing.
+bookkeeping come from [pi-provider-kit](https://github.com/gunchev/pi-provider-kit),
+published on npm and declared here as `^0.1.1`.
 
 ## Publishing
 
-`pi-provider-kit` is a local `file:` dependency, so the publish order is fixed:
-
-1. Publish `pi-provider-kit` first, built to JavaScript plus `.d.ts`: plain Node
-   cannot type-strip a package that lives inside `node_modules`, so its
-   TypeScript exports are not installable by a published consumer.
-2. Replace `"pi-provider-kit": "file:../pi-provider-kit"` with a version range and
-   run `make check` again.
-3. Run `make publish`. The `guard-publish` prerequisite refuses any `file:`
-   dependency, because npm would publish that spec verbatim and every consumer
-   would fail to install this package.
-
-Until the kit is published and this extension is tested against it, this repo
-stays local.
+`make publish` runs the tests and packs the tarball; `guard-publish` refuses any
+`file:`/`link:`/`workspace:` dependency (npm would publish it verbatim).
+`pi-provider-kit` is already published, so bump this package with
+`make V=X.Y.Z release` and publish with `make publish`.
 
 ## Development
 
 ```sh
-make setup      # npm install, including the local pi-provider-kit
+make setup      # npm install (the published pi-provider-kit)
 make link       # point node_modules at the installed pi (run last)
 make check      # typecheck + tests
 make help       # everything else
