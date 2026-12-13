@@ -1,5 +1,6 @@
 import type { Model, OpenAICompletionsCompat } from "@earendil-works/pi-ai";
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
+import { validateCompat } from "pi-provider-kit";
 
 /** The runtime chat model pi persists and streams through `openai-completions`. */
 export type OpperChatModel = Model<"openai-completions">;
@@ -130,7 +131,11 @@ function overrideEntry(value: unknown): Partial<OpperModelOverride> | undefined 
   // Cost and compat are merged field by field at use time, so a partial object is useful.
   const cost = costOverride(value.cost);
   if (cost) override.cost = cost;
-  if (isRecord(value.compat)) override.compat = { ...value.compat } as OpperCompat;
+  // A malformed compat would reach the runtime model unvalidated; keep only the fields that pass.
+  if (value.compat !== undefined) {
+    const compat = validateCompat(value.compat, "compat");
+    if (compat.compat) override.compat = compat.compat;
+  }
   return override;
 }
 

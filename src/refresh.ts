@@ -75,7 +75,7 @@ export interface RefreshDeps {
   /** The extension settings; throws when the runner has not bound yet (PRD R22). */
   readSettings(): ResolvedOpperSettings;
   now(): number;
-  /** Test seam for the shared 15 s caller budget; production always uses R4's limit. */
+  /** Test seam for the shared 12 s deadline; production always uses R4's limit. */
   deadlineMs?: number;
   /** Test seam for the pure catalog build; production always uses `buildModels`. */
   build?: (items: readonly OpperModelListItem[], options: BuildModelsOptions) => BuildModelsResult;
@@ -140,7 +140,7 @@ export async function runRefresh(
     return models;
   }
 
-  // One 15 s deadline shared by the parallel catalog GETs; the caller's signal still wins (R4).
+  // One 12 s deadline shared by the parallel catalog GETs; the caller's signal still wins (R4).
   const signal = withDeadline(context.signal, deps.deadlineMs ?? FETCH_TIMEOUT_MS);
   const catalogOutcome = deps.fetchOpperCatalog(key, signal).then(
     (items) => ({ ok: true as const, items }),

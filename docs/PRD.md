@@ -80,7 +80,7 @@ models.dev is a fallback, not the source.
   a catalog refresh at 15 s (interactive startup background refresh,
   `/model`, RPC background refresh, auth login); `pi update --models` only
   refreshes built-in providers and never loads extensions. Use a
-  15 s deadline for the catalog GETs, fetched in parallel under one 15 s
+  12 s deadline for the catalog GETs, fetched in parallel under pi's 15 s
   caller budget. RPC starts that refresh early, so assume the callback may run
   before the extension is bound and may have no ctx (R22 handles it
   defensively). An aborted refresh is
@@ -248,9 +248,10 @@ models.dev is a fallback, not the source.
   `ctx.modelRegistry.refresh({ providers: ["opper"], allowNetwork: true, force: true, signal })`
   and reports the result: the aborted flag and every provider error. Build one
   shared signal: `AbortSignal.any([ctx.signal ?? new AbortController().signal,
-  AbortSignal.timeout(15_000)])`. During a command there is usually no active
+  AbortSignal.timeout(16_000)])`. During a command there is usually no active
   turn, so `ctx.signal` is typically undefined: the refresh is then bounded by
-  the 15 s timeout, not by Esc. Because R16 returns cached models on
+  the 16 s command timeout, not by Esc. The refresh's own 12 s deadline (R4)
+  expires first, so a hung GET is recorded as a failure, not an abort. Because R16 returns cached models on
   failure, pi's `result.errors` misses fetch failures: record the last fetch
   failure or abort in extension state (in-memory: the command runs in the
   same process, and a successful refresh clears it) and report it too. `pi update --models` cannot refresh this provider
@@ -295,10 +296,11 @@ models.dev is a fallback, not the source.
   id: a route is kept when it matches `include` (if given) and no `exclude`,
   applied after the type/tier filters and before the cost decision. Overrides
   match a route id first, then the API `model` key. `contextWindow` and
-  `maxTokens` must be positive integers and `thinkingLevelMap`/`cost` values
-  must be well formed (`string | null` levels, finite nonnegative rates with
-  integer tier thresholds); a malformed value is dropped rather than passed to
-  the runtime model, where pi's validator would drop the whole route.
+  `maxTokens` must be positive integers and `thinkingLevelMap`/`cost`/`compat`
+  values must be well formed (`string | null` levels, finite nonnegative rates
+  with integer tier thresholds, pi-ai's compat fields with valid values); a
+  malformed value is dropped rather than passed to the runtime model, where
+  pi's validator would drop the whole route.
   `Settings` does not declare extension keys, so read it
   as `(settings as { piProviderOpper?: OpperSettings }).piProviderOpper`.
   Example:
@@ -324,7 +326,7 @@ models.dev is a fallback, not the source.
   invisible or corrupt the display). A post-bind mid-session failure is
   notified through the captured ctx; a pre-bind one (RPC) falls back to
   `console.warn`. Per-request timeout:
-  `AbortSignal.any([signal, AbortSignal.timeout(15_000)])` for catalog GETs.
+  `AbortSignal.any([signal, AbortSignal.timeout(12_000)])` for catalog GETs.
   Phase 1 records a missing or empty stored catalog; `session_start` emits the
   "no Opper catalog yet" notice if the record already exists, and the startup
   refresh emits it on completion (it can finish after `session_start`), through

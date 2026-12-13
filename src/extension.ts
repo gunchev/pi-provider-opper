@@ -42,6 +42,8 @@ export const OPPER_DISPLAY_NAME = "Opper";
  * path would need shell interpolation and the native Provider form, which is future work.
  */
 export const OPPER_API_KEY_COMMAND = "!cat $HOME/.pi/agent/bin/opper.key";
+/** Longer than the refresh's R4 deadline so the command sees a failure, not its own abort. */
+const COMMAND_TIMEOUT_MS = 16_000;
 export const OPPER_KEY_FILE_LABEL = "~/.pi/agent/bin/opper.key";
 export const NO_CATALOG_MESSAGE = "No Opper model catalog yet. Run /opper-refresh to fetch it.";
 
@@ -54,7 +56,7 @@ export interface OpperExtensionDeps {
   /** Test seams for the two catalog endpoints; production uses the public URLs. */
   modelsUrl?: string;
   modelsDevUrl?: string;
-  /** Test seam for the shared 15 s caller budget. */
+  /** Test seam for the shared 12 s deadline. */
   deadlineMs?: number;
   /** Test seam for the pure catalog build; production always uses `buildModels`. */
   build?: RefreshDeps["build"];
@@ -166,8 +168,9 @@ export function registerOpperExtension(pi: ExtensionAPI, deps: OpperExtensionDep
     description: "Refresh the Opper model catalog",
     handler: async (_args, ctx) => {
       // There is usually no active turn during a command, so ctx.signal is typically
-      // undefined and the 15 s deadline is the only bound (PRD R19).
-      const signal = withDeadline(ctx.signal, deps.deadlineMs ?? FETCH_TIMEOUT_MS);
+      // undefined. The command outlives the refresh's 12 s internal deadline, so a hung
+      // GET is recorded as a failure rather than an abort (PRD R19).
+      const signal = withDeadline(ctx.signal, deps.deadlineMs ?? COMMAND_TIMEOUT_MS);
       state.lastFailure = undefined;
       const attemptBefore = state.attempt;
       const result = await ctx.modelRegistry

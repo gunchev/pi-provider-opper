@@ -104,3 +104,20 @@ test("malformed override values are dropped instead of dropping the route", () =
   assert.equal(overrides["a/two"].cost?.tiers, undefined, "an invalid tier drops the tier list, not the rates");
   assert.deepEqual(overrides["a/two"].cost, { input: 1, output: 2 });
 });
+
+test("a malformed compat override keeps only the fields that validate", () => {
+  const { overrides } = parseOpperSettings({
+    overrides: {
+      "a/one": { compat: { nonsense: true } },
+      "a/two": { compat: { maxTokensField: "bogus" } },
+      "a/three": { compat: "nope" },
+      "a/four": { compat: { maxTokensField: "max_tokens" } },
+      "a/five": { compat: { maxTokensField: "max_tokens", nonsense: true } },
+    },
+  });
+  assert.deepEqual(overrides["a/one"], {});
+  assert.deepEqual(overrides["a/two"], {});
+  assert.deepEqual(overrides["a/three"], {});
+  assert.deepEqual(overrides["a/four"], { compat: { maxTokensField: "max_tokens" } });
+  assert.deepEqual(overrides["a/five"], { compat: { maxTokensField: "max_tokens" } });
+});

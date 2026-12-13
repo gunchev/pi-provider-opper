@@ -614,7 +614,7 @@ test("/opper-refresh reports aborts, provider errors and swallowed fetch failure
   }
 });
 
-test("/opper-refresh reports the shared 15 s deadline as a timeout", async () => {
+test("/opper-refresh reports the shared 12 s deadline as a timeout", async () => {
   const key = tempKeyFile();
   const { captured } = setup({ deps: { keyFilePath: key.path, deadlineMs: 10 } });
   try {

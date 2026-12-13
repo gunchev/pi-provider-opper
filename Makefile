@@ -92,8 +92,13 @@ typecheck:
 	npm run typecheck
 
 
+# The consumers resolve the kit through its dist/, so a stale build would test old code.
+.PHONY: kit-build
+kit-build:
+	$(MAKE) -C "$(KIT_DIR)" build
+
 .PHONY: check
-check: typecheck test
+check: kit-build typecheck test
 
 
 .PHONY: models

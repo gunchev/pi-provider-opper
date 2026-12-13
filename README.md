@@ -40,8 +40,8 @@ thinking metadata. They share the provider id `opper`: install only one.
 4. Start pi and run `/opper-refresh` once. A cold cache plus
    `pi --list-models` shows no Opper models by design: `--list-models` is
    cache-only, and `pi update --models` never loads extensions. The cache lives
-   in pi's models store and includes the models.dev validator and per-route
-   contributions, so a warm start never touches the network.
+   in pi's models store and includes the models.dev validator and the
+   per-model contributions, so a warm start never touches the network.
 
 ## Configuration
 

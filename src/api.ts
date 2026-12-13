@@ -7,13 +7,13 @@
  * through the kit's `fetchJsonWithResponse`.
  */
 
-import { fetchJson, fetchJsonWithResponse, type FetchLike } from "pi-provider-kit";
+import { describeError as describeKitError, fetchJson, fetchJsonWithResponse, type FetchLike } from "pi-provider-kit";
 
 export const OPPER_MODELS_URL = "https://api.opper.ai/v3/models";
 export const MODELS_DEV_URL = "https://models.dev/api.json";
 export const OPPER_CATALOG_PAGE_LIMIT = 2000;
-/** Every pi caller refreshes a catalog under a 15 s budget; a hung GET must not outlive it. */
-export const FETCH_TIMEOUT_MS = 15_000;
+/** pi callers abort a refresh at 15 s; the shorter internal deadline makes a hung GET a failure, not an abort. */
+export const FETCH_TIMEOUT_MS = 12_000;
 
 const MAX_CATALOG_PAGES = 100;
 
@@ -60,11 +60,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Error text safe to show: no headers, no credential, no request body. */
 export function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    if (error.name === "TimeoutError") return "the request timed out";
-    return error.message;
-  }
-  return String(error);
+  if (error instanceof Error && error.name === "TimeoutError") return "the request timed out";
+  return describeKitError(error);
 }
 
 function isOpperModelListItem(value: unknown): value is OpperModelListItem {
