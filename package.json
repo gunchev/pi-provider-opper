@@ -1,6 +1,6 @@
 {
   "name": "pi-provider-opper",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "pi provider for Opper: dynamic model catalog with merged metadata",
   "keywords": [
     "pi-package",
