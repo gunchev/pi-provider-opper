@@ -105,6 +105,8 @@ published on npm and declared here as `^0.1.1`.
 `pi-provider-kit` is already published, so bump this package with
 `make V=X.Y.Z release` and publish with `make publish`.
 
+Tested on pi <!-- tested-pi -->1.10.0<!-- /tested-pi --> (Node 22.19+).
+
 ## Development
 
 ```sh
@@ -120,6 +122,13 @@ fixture test skips with a message while it is absent. The one opt-in live test
 spends real credits: `OPPER_E2E=1 npm test` drives `pi -e ./src/extension.ts`
 against the live API for a tool call, an abort, a context overflow and a tiered
 request.
+
+## Roadmap
+
+- **1.0.0 - DoS protection and hardening.** Cap the maximum response size
+  accepted from the Opper and models.dev catalogs, validate every catalog field
+  (prices, tier arrays, context, thinking levels) against its range and length,
+  and reject oversized or adversarial payloads.
 
 ## License
 

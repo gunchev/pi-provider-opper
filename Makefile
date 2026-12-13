@@ -10,8 +10,6 @@ PI_VER ?= $$(cat "$(PI_HOME)/current-version" 2>/dev/null)
 # The pi packages the extension imports. Add one here when the source imports it,
 # so a missing peerDependency fails at `make link` instead of at runtime.
 PI_PKGS := pi-coding-agent pi-ai
-# The shared library stays a local `file:` dependency until it is published.
-KIT_DIR := $(TOP)/../pi-provider-kit
 # 0.x is a pilot: publish under next. Pass TAG=latest for a stable release.
 TAG ?= next
 # The version a release target bumps to.
@@ -34,8 +32,11 @@ help:
 	@echo
 	@echo "    dev:                run pi on this extension from the working tree"
 	@echo "    test:               run the tests"
+	@echo "    e2e-paid:           the opt-in live Opper e2e (spends real credits)"
 	@echo "    typecheck:          tsc --noEmit over the extension sources"
 	@echo "    check:              typecheck + test"
+	@echo "    preflight:          cross-repo release checks (pi version, sync, docs links)"
+	@echo "    sync-pi:            rewrite the tested-pi spans to the installed version"
 	@echo "    models:             list the Opper models pi knows from the local cache (not live)"
 	@echo
 	@echo "    graph:              refresh the trail graph (.trail/cache/) after big code changes"
@@ -62,9 +63,7 @@ link:
 	@[ -n "$(PI_VER)" ] || { echo "Error: no pi version in $(PI_HOME)/current-version; set PI_VER=X.Y.Z"; exit 1; }
 	@[ -d "$(PI_HOME)/releases/$(PI_VER)/node_modules/@earendil-works" ] || \
 		{ echo "Error: pi $(PI_VER) is not installed in $(PI_HOME)/releases/"; exit 1; }
-	@[ -d "$(KIT_DIR)" ] || { echo "Error: $(KIT_DIR) is absent; pi-provider-kit is a sibling checkout."; exit 1; }
 	@[ -e "node_modules/pi-provider-kit" ] || { echo "Error: pi-provider-kit is missing; run 'make setup'."; exit 1; }
-	@[ -d "$(KIT_DIR)/dist" ] || { echo "Error: $(KIT_DIR)/dist is absent; run 'make -C $(KIT_DIR) build'."; exit 1; }
 	mkdir -p node_modules/@earendil-works
 	for pkg in $(PI_PKGS); do \
 		dest="node_modules/@earendil-works/$$pkg"; \
@@ -92,13 +91,27 @@ typecheck:
 	npm run typecheck
 
 
-# The consumers resolve the kit through its dist/, so a stale build would test old code.
-.PHONY: kit-build
-kit-build:
-	$(MAKE) -C "$(KIT_DIR)" build
+# The shared preflight tool lives in the sibling kit checkout.
+KIT_DIR ?= $(TOP)/../pi-provider-kit
+
+.PHONY: preflight
+preflight:
+	@[ -f "$(KIT_DIR)/tools/preflight.mjs" ] || { echo "Error: no $(KIT_DIR)/tools/preflight.mjs"; exit 1; }
+	node "$(KIT_DIR)/tools/preflight.mjs"
+
+
+.PHONY: sync-pi
+sync-pi:
+	node "$(KIT_DIR)/tools/preflight.mjs" --sync-pi
+
+
+.PHONY: e2e-paid
+e2e-paid:
+	OPPER_E2E=1 npm test
+
 
 .PHONY: check
-check: kit-build typecheck test
+check: typecheck test
 
 
 .PHONY: models
