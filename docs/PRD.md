@@ -13,23 +13,23 @@ leaves empty.
   with `refreshModels`, plus one command, `/opper-refresh`.
 - Opper already publishes `@opperai/pi-provider`. This repo exists because it
   persists the catalog for offline `-p`/`--list-models` use, keeps tier pricing
-  and thinking metadata, and merges the whole catalog (853 routes by default
-  at the 2026-12-10 snapshot: 859 standard minus the 6 unpriced); do not
-  install both (same provider id).
+  and thinking metadata, and merges the whole catalog (a snapshot on 2026-12-11:
+  1278 routes, 861 standard, 855 by default after the 6 unpriced are excluded);
+  do not install both (same provider id).
 
 ## Problem
 
 pi discovers models statically from `~/.pi/agent/models.json`. Opper serves
-1272 LLM routes over 577 upstream models behind one OpenAI-compatible endpoint
+1278 LLM routes over 578 upstream models behind one OpenAI-compatible endpoint
 and changes that catalog often, so a hand-maintained list drifts: new routes
 never appear, retired ones fail at request time, and metadata goes stale
 silently. The 2026-12-10 hand sync is a snapshot, not a fix.
 
 Opper's API is the primary metadata source. Its gaps are narrow:
-`max_output_tokens` is absent on 128 routes, and models.dev's `opper` provider
+`max_output_tokens` is absent on 129 routes, and models.dev's `opper` provider
 covers only 54 models keyed by bare model name (`claude-opus-4-7` vs Opper's
-route-prefixed `anthropic/claude-opus-4-7`). models.dev is a fallback, not the
-source.
+route-prefixed `anthropic/claude-opus-4-7`), reaching 469 of the 1278 routes.
+models.dev is a fallback, not the source.
 
 ## Goals
 
@@ -80,7 +80,7 @@ source.
   a catalog refresh at 15 s (interactive startup background refresh,
   `/model`, RPC background refresh, auth login); `pi update --models` only
   refreshes built-in providers and never loads extensions. Use a
-  15 s deadline for the catalog GETs, fetched in parallel under one 15 s
+  12 s deadline for the catalog GETs, fetched in parallel under pi's 15 s
   caller budget. RPC starts that refresh early, so assume the callback may run
   before the extension is bound and may have no ctx (R22 handles it
   defensively). An aborted refresh is
@@ -91,20 +91,21 @@ source.
   other model types are skipped.
 - **R6.** Service tiers come from the API's `ModelListItem.service_tier` enum
   (`flex | priority | ultrafast | economy | batch | background_2h |
-  background_8h`), never from an id substring. Fetch the whole `type=llm`
+  background_8h`), never from an id substring; the route counts below are the
+  2026-12-11 snapshot. Fetch the whole `type=llm`
   catalog once (R4) and filter client-side: a `?service_tier=default` fetch
   would make `includeTierRoutes` unable to ever see a tier route. `batch`
-  (157) is always excluded: Opper serves it only through `POST /v3/batches`
+  (158) is always excluded: Opper serves it only through `POST /v3/batches`
   and the compat endpoint answers 404 `model_not_found`. An absent
-  `service_tier` field means the standard route. `background_*` (4) is always excluded
+  `service_tier` field means the standard route. `background_*` (6) is always excluded
   too: it requires the Responses API, so it cannot work on an
-  `openai-completions` provider. `flex` (118), `priority` (129), `ultrafast`
-  (4) and `economy` (1) are callable by id; they add 252 routes on top of 859
+  `openai-completions` provider. `flex` (118), `priority` (130), `ultrafast`
+  (4) and `economy` (1) are callable by id; they add 253 routes on top of 861
   standard (+29%), so they are excluded by default with `includeTierRoutes`
-  to include them. The non-default total is 413 = 252 + 157 batch + 4 background.
-- **R7.** Terminology: `id` is the route (1272), `model` is Opper's model key
-  (302, used by R9's join and R20's overrides), `model_id` is the upstream
-  model identifier (577, not used for overrides or collapse). Route identity
+  to include them. The non-default total is 417 = 253 + 158 batch + 6 background.
+- **R7.** Terminology (same snapshot): `id` is the route (1278), `model` is
+  Opper's model key (303, used by R9's join and R20's overrides), `model_id` is the upstream
+  model identifier (578, not used for overrides or collapse). Route identity
   is never deduplicated: the authoritative region field
   is `region`, prices differ by region (e.g. 5.0 vs 5.5 input), and
   `gcp/claude-opus-4-7-eu` coexists with `anthropic/claude-opus-4-7`.
@@ -120,21 +121,27 @@ source.
 - **R9.** models.dev fills only fields Opper leaves empty: `contextWindow` and
   `maxTokens`, never `cost`, `input`, `reasoning` or `name` (pricing stays
   Opper's or the override map's). The join key is the
-  API `model` key (Opper's route-prefixed `id` never matches). The endpoint is
+  API `model` key (Opper's route-prefixed `id` never matches), and the stored
+  contributions are keyed the same way, so a route added since the last
+  models.dev fetch still joins its model's fallback after a 304. The endpoint is
   `https://models.dev/api.json`, sent with `If-None-Match` when a validator is
   stored: 200 replaces the contributions, 304 reuses them, and a 304 without
   stored contributions retries without the header. models.dev failure never
   fails an Opper refresh (optional source). It is always
-  needed: 128 routes lack `max_output_tokens` every run, so the document is
+  needed: 129 routes lack `max_output_tokens` every run, so the document is
   fetched every refresh but revalidated by ETag (304, 0 bytes) stored in the
   persisted entry (R17). Its realistic contribution is `maxTokens` for up to 43
-  of those 128 routes; the rest take R11's default.
+  of those 129 routes; the rest take R11's default. The emitted `maxTokens` is
+  clamped to `contextWindow` (R11).
 - **R10.** A per-model override map in the extension config wins over both
   sources.
 - **R11.** An entry with no metadata still appears with pinned defaults
   (`name` = the route id, `input: ["text"]`, `contextWindow: 128000`,
   `maxTokens: 16384`, `reasoning: false`, zero cost) unless R12 excludes it
-  for cost, and its name carries the unknown-cost marker (R12).
+  for cost, and its name carries the unknown-cost marker (R12). Whatever the
+  source (Opper, models.dev, an override or the default), `maxTokens` is
+  clamped to `contextWindow`: pi divides by the window, and 4 live routes
+  publish an output budget above it.
 - **R12.** A price is known when input and output are finite and nonnegative
   (zero is a valid free price); overrides apply before this decision.
   Unknown-cost models are
@@ -164,7 +171,7 @@ source.
   live probes show the compat endpoint accepts `reasoning_effort` and ignores
   `enable_thinking`, `enable_thinking_body` and `chat_template_kwargs`
   (`meta.routing.ignored_params`), so the wire value must not drive pi's
-  format. 207 of 622 reasoning routes have no `wire` and still reason.
+  format. 212 of 623 reasoning routes have no `wire` and still reason.
 - **R14.** Compat fields set from the catalog: `params.reasoning.history ==
   "reasoning_content"` (32 routes) sets
   `requiresReasoningContentOnAssistantMessages`. Pin `maxTokensField:
@@ -220,7 +227,7 @@ source.
   `refreshModels` returns are not (pi adds those fields only when it applies a
   registration). `modelsDevEtag` is a custom field, not `etag`: `etag` is
   documented as the provider's own remote-catalog validator and the Opper GET
-  has none (always a full fetch). The per-route models.dev contributions live
+  has none (always a full fetch). The per-model models.dev contributions live
   in `modelsDevContributions`; the store is plain JSON and
   `withKnownModelTypes` spreads the entry, so both round-trip and a 304 still
   has data to re-merge.
@@ -241,9 +248,10 @@ source.
   `ctx.modelRegistry.refresh({ providers: ["opper"], allowNetwork: true, force: true, signal })`
   and reports the result: the aborted flag and every provider error. Build one
   shared signal: `AbortSignal.any([ctx.signal ?? new AbortController().signal,
-  AbortSignal.timeout(15_000)])`. During a command there is usually no active
+  AbortSignal.timeout(16_000)])`. During a command there is usually no active
   turn, so `ctx.signal` is typically undefined: the refresh is then bounded by
-  the 15 s timeout, not by Esc. Because R16 returns cached models on
+  the 16 s command timeout, not by Esc. The refresh's own 12 s deadline (R4)
+  expires first, so a hung GET is recorded as a failure, not an abort. Because R16 returns cached models on
   failure, pi's `result.errors` misses fetch failures: record the last fetch
   failure or abort in extension state (in-memory: the command runs in the
   same process, and a successful refresh clears it) and report it too. `pi update --models` cannot refresh this provider
@@ -257,7 +265,7 @@ source.
   `providers.opper.modelOverrides`, which pi applies last, by exact id.
   Overrides in extension config may match a route id exactly or the API's
   `model` key (then they apply to every route of that model). `model_id` is a
-  different, finer key (577 values vs 302 `model` values; 760 routes differ)
+  different, finer key (578 values vs 303 `model` values; 760 routes differ)
   and is not used for overrides.
 - **R21.** Migration is a documented manual step (a `tools/` script at most),
   never the extension rewriting `models.json` at runtime. The 2026-12-10 block
@@ -287,7 +295,13 @@ source.
   character, case-sensitive full match. `include`/`exclude` match the route
   id: a route is kept when it matches `include` (if given) and no `exclude`,
   applied after the type/tier filters and before the cost decision. Overrides
-  match a route id first, then the API `model` key. `Settings` does not declare extension keys, so read it
+  match a route id first, then the API `model` key. `contextWindow` and
+  `maxTokens` must be positive integers and `thinkingLevelMap`/`cost`/`compat`
+  values must be well formed (`string | null` levels, finite nonnegative rates
+  with integer tier thresholds, pi-ai's compat fields with valid values); a
+  malformed value is dropped rather than passed to the runtime model, where
+  pi's validator would drop the whole route.
+  `Settings` does not declare extension keys, so read it
   as `(settings as { piProviderOpper?: OpperSettings }).piProviderOpper`.
   Example:
   ```json
@@ -312,11 +326,13 @@ source.
   invisible or corrupt the display). A post-bind mid-session failure is
   notified through the captured ctx; a pre-bind one (RPC) falls back to
   `console.warn`. Per-request timeout:
-  `AbortSignal.any([signal, AbortSignal.timeout(15_000)])` for catalog GETs.
+  `AbortSignal.any([signal, AbortSignal.timeout(12_000)])` for catalog GETs.
   Phase 1 records a missing or empty stored catalog; `session_start` emits the
   "no Opper catalog yet" notice if the record already exists, and the startup
   refresh emits it on completion (it can finish after `session_start`), through
-  the same channel.
+  the same channel. A route the build rejects as malformed is reported once per
+  process through the same channel (the first five ids), so it neither vanishes
+  silently nor repeats on every refresh.
   No in-flight guard: pi already supersedes a provider refresh with an abort
   and a generation check, and an extension guard would make
   `/opper-refresh` (`force: true`) silently a no-op.
@@ -325,15 +341,18 @@ source.
   (with a stored entry, R17),
   tier pricing and `thinkingLevelMap` derivation, with fixtures and no live
   network. The regression fixture is generated on demand in route-id space by
-  `tools/make-fixture.ts` and is not committed (the catalog is ~2.4 MB); the
+  `tools/make-fixture.ts` and is not committed (the fixture is ~2.7 MB); the
   test skips with a message when it is absent. The 2026-12-10 `models.json`
   block is not a usable fixture (bare aliases with endpoint-dependent prices,
   no thinking levels). Cost is compared with a tolerance.
 - **R25.** One opt-in end-to-end Opper integration test (not a test of
   extension logic), run with a temporary HOME/agent directory and a temporary
   0600 key file, cleaned up afterwards: a tool call, an abort, and a context overflow, plus the
-  R14 compat assertions and the R15 tier check. Harness: a subprocess running
-  `pi -e ./src/extension.ts` (lands with src).
+  R14 compat assertions and the R15 tier check. The tier check verifies pi's
+  calculator applies the mapped tier rate; Opper's own billing is not
+  observable from the API, so the whole-request charge assumption stays
+  live-unverified. Harness: a subprocess running `pi -e ./src/extension.ts`
+  (lands with src).
 
 ## Precedence
 
@@ -364,6 +383,13 @@ last.
 - Two concurrent refreshes do not duplicate or corrupt the snapshot; pi's own
   supersede already guarantees it.
 
+## Publishing
+
+`pi-provider-kit` is published first, compiled to JS and `.d.ts` (Node cannot
+type-strip a package inside `node_modules`); only then is the `file:`
+dependency replaced with a version range. `make publish` refuses
+`file:`/`link:`/`workspace:` specs until then.
+
 ## Phases
 
 1. Provider + discovery + merge + persistence + `/opper-refresh`.
@@ -375,7 +401,6 @@ last.
 ## Open questions
 
 - Collapse the picker to one route per model/region by default, or list every
-  fetched route (853 by default at the 2026-12-10 snapshot)? Any grouping is
-  display-only and never
+  fetched route (855 by default)? Any grouping is display-only and never
   changes the provider catalog.
 - Keep only the latest snapshot or a short history? Start with the latest.
