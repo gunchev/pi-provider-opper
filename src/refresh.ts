@@ -20,7 +20,7 @@ import {
   type ModelsStoreExtra,
 } from "pi-provider-kit";
 
-import { FETCH_TIMEOUT_MS, type ModelsDevFetchResult, type OpperModelListItem, describeError } from "./api.ts";
+import { FETCH_TIMEOUT_MS, type ModelsDevFetchResult, type OpperModelListItem, describeFetchError } from "./api.ts";
 import {
   buildModels,
   buildModelsDevContributions,
@@ -152,7 +152,7 @@ export async function runRefresh(
     signal,
   ).then(
     (result) => result,
-    (error: unknown): ModelsDevFetchResult => ({ status: "failed", reason: describeError(error) }),
+    (error: unknown): ModelsDevFetchResult => ({ status: "failed", reason: describeFetchError(error) }),
   );
   const [catalog, modelsDevResult] = await Promise.all([catalogOutcome, modelsDevOutcome]);
 
@@ -163,7 +163,7 @@ export async function runRefresh(
 
   if (!catalog.ok) {
     // A deadline miss degrades like any other failure: the stored catalog stays.
-    record({ kind: "failed", message: describeError(catalog.error) });
+    record({ kind: "failed", message: describeFetchError(catalog.error) });
     // A broken endpoint must not be retried on every session start when a cache exists (R17).
     await publishFailedCheck(context, store, deps.now());
     if (models.length === 0) observer.catalogMissing();

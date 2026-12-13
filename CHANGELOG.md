@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased
+## 0.1.2 - 2026-12-13
 
 - Added a release procedure (AGENTS.md), `make preflight`/`make sync-pi`, and a
   1.0.0 roadmap (DoS protection and hardening).
@@ -15,5 +15,5 @@ All notable changes to this project are documented here.
 
 ## 0.1.0 - 2026-12-13
 
-- First release: the Opper provider with a persisted merged catalog, tier
+- First release, built on `pi-provider-kit`: the Opper provider with a persisted merged catalog, tier
   pricing, thinking metadata and `/opper-refresh`.

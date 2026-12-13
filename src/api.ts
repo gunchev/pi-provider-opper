@@ -59,7 +59,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Error text safe to show: no headers, no credential, no request body. */
-export function describeError(error: unknown): string {
+export function describeFetchError(error: unknown): string {
   if (error instanceof Error && error.name === "TimeoutError") return "the request timed out";
   return describeKitError(error);
 }
@@ -126,7 +126,7 @@ async function requestModelsDev(
     if (response.data === undefined) return { status: "failed", reason: "empty body" };
     return { status: "ok", doc: response.data, etag: response.headers.get("etag") ?? undefined };
   } catch (error) {
-    return { status: "failed", reason: describeError(error) };
+    return { status: "failed", reason: describeFetchError(error) };
   }
 }
 

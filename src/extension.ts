@@ -21,7 +21,7 @@ import {
   FETCH_TIMEOUT_MS,
   MODELS_DEV_URL,
   OPPER_MODELS_URL,
-  describeError,
+  describeFetchError,
   fetchModelsDevCatalog,
   fetchOpperCatalogItems,
 } from "./api.ts";
@@ -181,7 +181,7 @@ export function registerOpperExtension(pi: ExtensionAPI, deps: OpperExtensionDep
           signal,
         })
         .catch((error: unknown) => {
-          ctx.ui.notify(`Opper catalog refresh failed: ${describeError(error)}`, "error");
+          ctx.ui.notify(`Opper catalog refresh failed: ${describeFetchError(error)}`, "error");
           return undefined;
         });
       if (!result) return;
