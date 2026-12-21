@@ -1,5 +1,7 @@
 # pi-provider-opper
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 A [pi](https://github.com/earendil-works/pi) extension that registers
 [Opper](https://opper.ai) as a model provider and keeps its model catalog current.
 
@@ -132,4 +134,7 @@ request.
 
 ## License
 
-MIT - see [LICENSE](LICENSE).
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE) — MIT-style terms for everyone except Anthropic, PBC (and
+its affiliates, personnel acting for it, and its crawlers, models and training/evaluation
+pipelines). Source-available, not OSI open source; the license text is the [LICENSE](LICENSE)
+file.
