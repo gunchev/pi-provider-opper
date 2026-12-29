@@ -107,7 +107,7 @@ published on npm and declared here as `^0.1.1`.
 `pi-provider-kit` is already published, so bump this package with
 `make V=X.Y.Z release` and publish with `make publish`.
 
-Tested on pi <!-- tested-pi -->1.10.0<!-- /tested-pi --> (Node 22.19+).
+Tested on pi <!-- tested-pi -->1.12.0<!-- /tested-pi --> (Node 22.19+).
 
 ## Development
 
