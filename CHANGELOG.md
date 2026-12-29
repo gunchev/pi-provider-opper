@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased
+
+- `make check` refuses a pi in `node_modules` that is not the installed one, and `make link` replaces the copy that npm
+  installed there.
+
 ## 0.1.3 - 2026-12-21
 
 - Relicensed from MIT to MIT + NO CLAUDE (MITNC-1.0): MIT-style terms for
